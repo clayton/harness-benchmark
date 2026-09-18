@@ -3,7 +3,7 @@
 | Goal | Command path |
 |---|---|
 | Test one setup on one scenario | `hbench setup save` → `hbench run --setup ID` → `hbench execute RUN_ID` → `hbench publish --preview RUN_ID` → `hbench publish RUN_ID` |
-| Compare two or more setups | `hbench study init --setup ID --setup ID` → `validate` → `plan` → `run` → `report` → `publish` |
+| Compare two or more setups | `hbench study init --setup ID --setup ID` → `validate` → `plan` → `run` → `report` → `publish --preview` → `callout create` → `publish` |
 | Challenge a published claim | `hbench callout challenge URL` → run the downloaded Study |
 
 Before either path, run `command -v hbench` and `hbench version`. To use an arbitrary local harness, create an `hb.adapter.v1` YAML manifest, validate it with `hbench adapter validate PATH`, then pass `--adapter PATH` to `hbench run`. The command and arguments use argv placeholders `${prompt}`, `${prompt_file}`, and `${workspace}`; no shell command is evaluated. Do not change `PATH` silently to work around a version mismatch. Every command after `hbench run` should use its printed run ID, especially after a retry.
@@ -14,7 +14,9 @@ Study execution is sequential by default. The seed randomizes the arm and scenar
 
 Before any cell runs, hbench checks every scenario prerequisite. It reports missing or old tools and does not install them. If an uncached pinned repository, remote manifest, or lockfile-pinned dependency set is required, hbench prints one immutable fetch plan and asks for consent. Non-interactive agents must stop and give the user the printed `hbench fetch approve <digest>` command. A changed plan invalidates the prior approval.
 
-The minute value is a live timeout. Token and dollar values are checked after each run because the supported harnesses do not expose a common live usage counter. A run can exceed a per-run threshold, and a study can exceed its total dollar threshold by one run. These values stop later runs; they are post-run thresholds, not billing-provider hard caps. The OCI `--max-usd` setting is a relay-enforced hard cap for each request.
+The minute value is a live timeout. Token and dollar values are checked after each run because the supported harnesses do not expose a common live usage counter. A run can exceed a per-run threshold, and a study can exceed its total dollar threshold by one run. These values stop later runs; they are post-run thresholds, not billing-provider hard caps. They also determine publication eligibility. Treat them as ceilings with headroom, not expected values. Omit optional token and dollar limits unless the operator requests them. If the operator sets a maximum, reduce the matrix before freezing when that maximum cannot cover normal variance and a one-run overshoot. The OCI `--max-usd` setting is a relay-enforced hard cap for each request.
+
+After the matrix completes, run `hbench study publish STUDY.yaml --preview`. This is the publication gate. It validates matrix completeness, cell bindings, local-skill content, telemetry, and frozen budgets without uploading. Do not create a Callout until the preview succeeds. If it fails, diagnose the existing contract and runs before asking whether to create a replacement contract; never rerun paid cells automatically.
 
 A Callout adds a testable statement and attribution to one frozen study digest. A Challenge uses that exact digest. A changed setup, scenario, repeat count, budget, or judge rule is a linked counterexample instead of a title challenge. Callouts count distinct publishers rather than raw runs and report execution assurance separately from replication status. Conflicting winners are Contested; matching winners with metric variation are Mixed.
 

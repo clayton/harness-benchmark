@@ -119,6 +119,49 @@ func TestFreezePiPriceSnapshotCompletesCatalogCost(t *testing.T) {
 	}
 }
 
+func TestCompletePiSubagentCostFreezesEveryModel(t *testing.T) {
+	dir := t.TempDir()
+	modelsPath := filepath.Join(dir, "models.json")
+	storePath := filepath.Join(dir, "models-store.json")
+	if err := os.WriteFile(modelsPath, []byte(`{"providers":{"meta":{"models":[{"id":"muse","cost":{"input":0.1,"output":0.2,"cacheRead":0.002,"cacheWrite":0}}]}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(storePath, []byte(`{"openai-codex":{"checkedAt":123,"models":[{"id":"terra","cost":{"input":2,"output":12,"cacheRead":0.2,"cacheWrite":2.5}}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parentCost, childCost, totalCost := 0.5, 0.25, 0.75
+	complete := false
+	usage := []AgentUsage{
+		{AgentID: "parent", EstimatedUSD: &parentCost},
+		{AgentID: "child", Model: "meta/muse:high", EstimatedUSD: &childCost},
+	}
+	telemetry := Telemetry{EstimatedUSD: &totalCost, CostKind: "estimated", Complete: &complete, UsageByAgent: &usage}
+	if !completePiSubagentCost(&telemetry, modelsPath, storePath, "openai-codex", "terra") {
+		t.Fatal("subagent price snapshot was not completed")
+	}
+	if telemetry.Complete == nil || !*telemetry.Complete || !strings.Contains(telemetry.PriceSnapshot, `"provider":"meta"`) || !strings.Contains(telemetry.PriceSnapshot, `"checked_at":123`) {
+		t.Fatalf("telemetry=%+v", telemetry)
+	}
+}
+
+func TestCompletePiSubagentCostRequiresEveryModelRate(t *testing.T) {
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "models-store.json")
+	if err := os.WriteFile(storePath, []byte(`{"openai-codex":{"checkedAt":123,"models":[{"id":"terra","cost":{"input":2,"output":12}}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parentCost, childCost, totalCost := 0.5, 0.25, 0.75
+	complete := false
+	usage := []AgentUsage{
+		{AgentID: "parent", EstimatedUSD: &parentCost},
+		{AgentID: "child", Model: "meta/missing:high", EstimatedUSD: &childCost},
+	}
+	telemetry := Telemetry{EstimatedUSD: &totalCost, CostKind: "estimated", Complete: &complete, UsageByAgent: &usage}
+	if completePiSubagentCost(&telemetry, filepath.Join(dir, "models.json"), storePath, "openai-codex", "terra") || telemetry.Complete == nil || *telemetry.Complete {
+		t.Fatalf("missing child rate completed telemetry: %+v", telemetry)
+	}
+}
+
 func TestExtractPiTelemetryAggregatesSubagentResults(t *testing.T) {
 	path := writeTelemetryFixture(t, `{"type":"message_end","message":{"usage":{"totalTokens":40,"input":12,"output":3,"cost":{"total":0.05}}}}
 {"type":"tool_result","details":{"results":[{"runId":"child-123","model":"gpt-5.6-luna","totalTokens":50,"totalCost":0.2}]}}`)

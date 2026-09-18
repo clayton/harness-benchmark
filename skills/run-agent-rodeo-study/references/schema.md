@@ -17,7 +17,7 @@ External adapters use `hb.adapter.v1`. Their command is an argument array with o
 
 Scenario manifests can declare command prerequisites under `requirements.commands` and approved input classes under `fetches`. A ride never installs prerequisites. `hbench doctor -s <scenario>` reports missing commands and minimum-version failures. Pinned source repositories and lockfile-pinned project dependencies can be fetched only after consent to an immutable fetch-plan digest.
 
-Post-run stop thresholds may include `max_usd_per_run`, `max_usd_total`, and `max_tokens_per_run`. The time value is a live timeout. Dollar and token thresholds are checked after each run, so the total can overshoot by one run. A manifest digest freezes the published contract.
+Post-run stop thresholds may include `max_usd_per_run`, `max_usd_total`, and `max_tokens_per_run`. The time value is a live timeout. Dollar and token thresholds are checked after each run, so the total can overshoot by one run. These fields are publication eligibility limits, not cost or duration estimates. `hbench study publish --preview` enforces them again before upload. Give the live timeout ample headroom, and omit optional dollar or token thresholds unless the user requests them. If present, set them above the expected maximum with room for normal variance and one-run overshoot. A manifest digest freezes every limit, and paid runs cannot be rebound to a changed digest merely to rescue a tight threshold.
 
 Codex subagent topology uses `COUNTx:MODEL:EFFORT`, for example `5x:gpt-5.6-luna:ultra`. Counts are 1 through 16. This format lets hbench lock the child model, reasoning effort, and thread cap instead of relying on prompt labels.
 

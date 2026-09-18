@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -163,6 +164,7 @@ func Execute(l paths.Layout, id string, timeout time.Duration) (ExecResult, erro
 		}
 		if merged, ok, mergeErr := MergePiSubagentTelemetry(rec.Telemetry, filepath.Join(piHome, "sessions", "subagent-artifacts")); mergeErr == nil && ok {
 			rec.Telemetry = merged
+			completePiSubagentCost(&rec.Telemetry, filepath.Join(piHome, "models.json"), filepath.Join(piHome, "models-store.json"), profile.Provider, profile.Model)
 		}
 	}
 	if !profileChildUsageComplete(profile, rec.Telemetry) {
@@ -356,6 +358,124 @@ func completePiLocalCost(telemetry *Telemetry, path, provider, model string) boo
 	})
 	telemetry.PriceSnapshot = string(snapshot)
 	return true
+}
+
+type piStoredModels struct {
+	Models    []json.RawMessage `json:"models"`
+	CheckedAt int64             `json:"checkedAt"`
+}
+
+type piPriceSnapshotEntry struct {
+	Provider             string         `json:"provider"`
+	Model                string         `json:"model"`
+	Source               string         `json:"source"`
+	CheckedAt            int64          `json:"checked_at,omitempty"`
+	CostPerMillionTokens map[string]any `json:"cost_per_million_tokens"`
+}
+
+func completePiSubagentCost(telemetry *Telemetry, modelsPath, storePath, parentProvider, parentModel string) bool {
+	if telemetry.EstimatedUSD == nil || telemetry.UsageByAgent == nil || len(*telemetry.UsageByAgent) < 2 {
+		return false
+	}
+	for _, usage := range *telemetry.UsageByAgent {
+		if usage.EstimatedUSD == nil {
+			return false
+		}
+	}
+
+	var config struct {
+		Providers map[string]struct {
+			Models []struct {
+				ID   string         `json:"id"`
+				Cost map[string]any `json:"cost"`
+			} `json:"models"`
+		} `json:"providers"`
+	}
+	if raw, err := os.ReadFile(modelsPath); err == nil {
+		_ = json.Unmarshal(raw, &config)
+	}
+	store := map[string]piStoredModels{}
+	if raw, err := os.ReadFile(storePath); err == nil {
+		_ = json.Unmarshal(raw, &store)
+	}
+
+	selectors := map[string][2]string{}
+	selectors[parentProvider+"\x00"+parentModel] = [2]string{parentProvider, parentModel}
+	for _, usage := range *telemetry.UsageByAgent {
+		if usage.AgentID == "parent" {
+			continue
+		}
+		provider, model, ok := splitPiModelSelector(usage.Model)
+		if !ok {
+			return false
+		}
+		selectors[provider+"\x00"+model] = [2]string{provider, model}
+	}
+
+	entries := make([]piPriceSnapshotEntry, 0, len(selectors))
+	for _, selector := range selectors {
+		entry, ok := findPiPriceSnapshotEntry(config.Providers, store, selector[0], selector[1])
+		if !ok {
+			return false
+		}
+		entries = append(entries, entry)
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].Provider == entries[j].Provider {
+			return entries[i].Model < entries[j].Model
+		}
+		return entries[i].Provider < entries[j].Provider
+	})
+	snapshot, err := json.Marshal(map[string]any{"models": entries})
+	if err != nil {
+		return false
+	}
+	complete := true
+	telemetry.Complete = &complete
+	telemetry.CostKind = "estimated"
+	telemetry.PriceSnapshot = string(snapshot)
+	return true
+}
+
+func splitPiModelSelector(selector string) (string, string, bool) {
+	provider, model, ok := strings.Cut(selector, "/")
+	if !ok || provider == "" || model == "" {
+		return "", "", false
+	}
+	if colon := strings.LastIndexByte(model, ':'); colon >= 0 {
+		switch model[colon+1:] {
+		case "off", "minimal", "low", "medium", "high", "xhigh", "max":
+			model = model[:colon]
+		}
+	}
+	return provider, model, model != ""
+}
+
+func findPiPriceSnapshotEntry(configProviders map[string]struct {
+	Models []struct {
+		ID   string         `json:"id"`
+		Cost map[string]any `json:"cost"`
+	} `json:"models"`
+}, store map[string]piStoredModels, provider, model string) (piPriceSnapshotEntry, bool) {
+	for _, configuredModel := range configProviders[provider].Models {
+		if configuredModel.ID == model && len(configuredModel.Cost) > 0 {
+			return piPriceSnapshotEntry{Provider: provider, Model: model, Source: "frozen_models_config", CostPerMillionTokens: configuredModel.Cost}, true
+		}
+	}
+	providerStore, ok := store[provider]
+	if !ok {
+		return piPriceSnapshotEntry{}, false
+	}
+	for _, rawModel := range providerStore.Models {
+		var entry struct {
+			ID   string         `json:"id"`
+			Cost map[string]any `json:"cost"`
+		}
+		if json.Unmarshal(rawModel, &entry) == nil && entry.ID == model && len(entry.Cost) > 0 {
+			return piPriceSnapshotEntry{Provider: provider, Model: model, Source: "frozen_model_store", CheckedAt: providerStore.CheckedAt, CostPerMillionTokens: entry.Cost}, true
+		}
+	}
+	return piPriceSnapshotEntry{}, false
 }
 
 func freezePiPriceSnapshot(telemetry *Telemetry, path, provider, model string) {

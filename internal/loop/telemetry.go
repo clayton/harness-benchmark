@@ -193,10 +193,12 @@ func RecoverPiSubagentTelemetry(l paths.Layout, id string) (bool, error) {
 	if rec.Harness != "pi" {
 		return false, nil
 	}
-	merged, changed, err := MergePiSubagentTelemetry(rec.Telemetry, filepath.Join(l.RunDir(id), "harness-home", "pi", "sessions", "subagent-artifacts"))
+	piHome := filepath.Join(l.RunDir(id), "harness-home", "pi")
+	merged, changed, err := MergePiSubagentTelemetry(rec.Telemetry, filepath.Join(piHome, "sessions", "subagent-artifacts"))
 	if err != nil || !changed {
 		return changed, err
 	}
+	completePiSubagentCost(&merged, filepath.Join(piHome, "models.json"), filepath.Join(piHome, "models-store.json"), profileProvider(rec), rec.Model)
 	rec.Telemetry = merged
 	return true, Save(l, rec)
 }
